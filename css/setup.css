@@ -248,7 +248,11 @@
 		content: "\e919";
 	}
 	.icon-blockbench_file:before {
-		content: "\e900";
+		content: "";
+		display: inline-block;
+		width: 1em;
+		height: 1em;
+		background: url('../icons/bbmodel_file.png') center / contain no-repeat;
 	}
 	.icon-vertexsnap:before {
 		content: "\e901";
@@ -266,7 +270,11 @@
 		content: "\e905";
 	}
 	.icon-blockbench:before {
-		content: "\e906";
+		content: "";
+		display: inline-block;
+		width: 1em;
+		height: 1em;
+		background: url('../favicon.png') center / contain no-repeat;
 	}
 	.icon-x11:before {
 		content: "\e907";
@@ -302,7 +310,11 @@
 		content: "\e911";
 	}
 	.icon-blockbench_inverted:before {
-		content: "\e912";
+		content: "";
+		display: inline-block;
+		width: 1em;
+		height: 1em;
+		background: url('../favicon.png') center / contain no-repeat;
 	}
 	.icon-optifine_file:before {
 		content: "\e913";
