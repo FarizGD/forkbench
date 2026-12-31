@@ -16,6 +16,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -25,6 +29,7 @@ import java.util.Locale;
 public class SettingsActivity extends Activity {
 
     private static final int REQUEST_ADD_PLUGIN = 2001;
+    private static final int MCP_FIRST_PORT = 3010;
     private static final String ANDROID_PREFS = "forkbench_android";
     private static final int COLOR_TEXT = Color.parseColor("#E6E8EB");
     private static final int COLOR_SUBTLE = Color.parseColor("#9AA0A6");
@@ -54,14 +59,32 @@ public class SettingsActivity extends Activity {
         root.addView(heading("MCP server"));
         boolean running = getIntent().getBooleanExtra("mcp_running", false);
         int port = getIntent().getIntExtra("mcp_port", -1);
-        String url = "http://127.0.0.1:" + (port > 0 ? port : 3010) + "/mcp";
+        int effectivePort = port > 0 ? port : MCP_FIRST_PORT;
+        boolean lan = getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).getBoolean("mcp_lan", false);
+        String url = "http://127.0.0.1:" + effectivePort + "/mcp";
+        String lanUrl = "http://" + localIpAddress() + ":" + effectivePort + "/mcp";
         TextView mcpInfo = body(
                 "Status: " + (running ? "running" : "stopped") + "\n" +
-                "Address: " + url + "\n\n" +
-                "An AI client on this device can connect to this address. " +
-                "The server listens on the phone itself only. It is not open to the network.");
+                "Type: Streamable HTTP MCP (JSON-RPC over HTTP POST). No login needed.\n" +
+                "Address: " + url + "\n" +
+                (lan ? "Network address: " + lanUrl + "\n" : "") + "\n" +
+                "The address shows a status page in the browser. That is normal: the MCP endpoint " +
+                "answers to POST requests from an AI client.\n\n" +
+                "Connect an AI client on this phone to " + url + ". " +
+                "Keep the Forkbench app open while the client is connected.");
         mcpInfo.setTextIsSelectable(true);
         root.addView(mcpInfo);
+
+        Button openMcp = new Button(this);
+        openMcp.setText("Open MCP status page in browser");
+        openMcp.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:" + effectivePort + "/mcp")));
+            } catch (Exception e) {
+                Toast.makeText(this, "No browser found", Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(openMcp);
 
         CheckBox startOnOpen = new CheckBox(this);
         startOnOpen.setText("Start the MCP server when the app opens");
@@ -72,6 +95,16 @@ public class SettingsActivity extends Activity {
             Toast.makeText(this, "Restart the app to apply this change", Toast.LENGTH_SHORT).show();
         });
         root.addView(startOnOpen);
+
+        CheckBox allowLan = new CheckBox(this);
+        allowLan.setText("Also accept connections from other devices on the same Wi-Fi (no login)");
+        allowLan.setTextColor(COLOR_TEXT);
+        allowLan.setChecked(lan);
+        allowLan.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).edit().putBoolean("mcp_lan", isChecked).apply();
+            Toast.makeText(this, "Restart the app to apply this change", Toast.LENGTH_SHORT).show();
+        });
+        root.addView(allowLan);
 
         // ----- Updates -----
         root.addView(heading("Updates"));
@@ -183,6 +216,21 @@ public class SettingsActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** Returns the phone's IPv4 address on Wi-Fi or mobile data, or "127.0.0.1" if none is found. */
+    private String localIpAddress() {
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                for (InetAddress address : Collections.list(nif.getInetAddresses())) {
+                    if (address instanceof Inet4Address && !address.isLoopbackAddress()) {
+                        return address.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "127.0.0.1";
     }
 
     private void refreshPlugins() {

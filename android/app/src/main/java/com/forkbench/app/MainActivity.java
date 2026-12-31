@@ -231,8 +231,9 @@ public class MainActivity extends Activity {
         }
 
         boolean mcpEnabled = getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).getBoolean("mcp_enabled", true);
+        boolean mcpLan = getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).getBoolean("mcp_lan", false);
         if (mcpEnabled) {
-            mcpServer = new McpServer(this::runJsSync);
+            mcpServer = new McpServer(this::runJsSync, mcpLan);
             mcpServer.start();
         }
 

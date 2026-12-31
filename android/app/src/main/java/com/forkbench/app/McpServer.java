@@ -12,6 +12,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * A small MCP (Model Context Protocol) server over Streamable HTTP.
@@ -107,14 +108,20 @@ public class McpServer {
             """;
 
     private final JsRunner jsRunner;
+    private final boolean allowLan;
     private ServerSocket serverSocket;
     private Thread thread;
     private volatile boolean running;
     private volatile int port = -1;
     private volatile String error;
 
-    public McpServer(JsRunner jsRunner) {
+    public McpServer(JsRunner jsRunner, boolean allowLan) {
         this.jsRunner = jsRunner;
+        this.allowLan = allowLan;
+    }
+
+    public boolean isLanAllowed() {
+        return allowLan;
     }
 
     public synchronized void start() {
@@ -122,9 +129,10 @@ public class McpServer {
         error = null;
         try {
             ServerSocket socket = null;
+            String host = allowLan ? "0.0.0.0" : "127.0.0.1";
             for (int p = FIRST_PORT; p <= LAST_PORT && socket == null; p++) {
                 try {
-                    socket = new ServerSocket(p, 8, InetAddress.getByName("127.0.0.1"));
+                    socket = new ServerSocket(p, 8, InetAddress.getByName(host));
                     port = p;
                 } catch (Exception ignored) {
                     // Port is busy. Try the next one.
@@ -201,20 +209,26 @@ public class McpServer {
         if (q >= 0) path = path.substring(0, q);
 
         int contentLength = 0;
+        String accept = "";
         String header;
         while ((header = readLine(in)) != null && !header.isEmpty()) {
             int colon = header.indexOf(':');
-            if (colon > 0 && header.substring(0, colon).trim().equalsIgnoreCase("Content-Length")) {
+            if (colon <= 0) continue;
+            String key = header.substring(0, colon).trim();
+            String value = header.substring(colon + 1).trim();
+            if (key.equalsIgnoreCase("Content-Length")) {
                 try {
-                    contentLength = Integer.parseInt(header.substring(colon + 1).trim());
+                    contentLength = Integer.parseInt(value);
                 } catch (Exception ignored) {}
+            } else if (key.equalsIgnoreCase("Accept")) {
+                accept = value.toLowerCase(Locale.ROOT);
             }
         }
 
         byte[] body = new byte[0];
         if (contentLength > 0) {
             if (contentLength > MAX_BODY) {
-                writeJson(out, 413, rpcError(null, -32600, "Request too large").toString());
+                writeJson(out, 413, rpcError(null, -32600, "Request too large").toString(), null);
                 return;
             }
             body = readFully(in, contentLength);
@@ -226,45 +240,125 @@ public class McpServer {
         }
 
         if (path.equals("/") && method.equals("GET")) {
-            JSONObject info = new JSONObject();
-            info.put("name", "forkbench-android");
-            info.put("mcp", "/mcp");
-            info.put("transport", "streamable-http");
-            writeJson(out, 200, info.toString());
+            if (accept.contains("text/html")) {
+                writeHtml(out, 200, infoPage());
+            } else {
+                JSONObject info = new JSONObject();
+                info.put("name", "forkbench-android");
+                info.put("mcp", "/mcp");
+                info.put("transport", "streamable-http");
+                info.put("auth", "none");
+                writeJson(out, 200, info.toString(), null);
+            }
             return;
         }
 
         if (path.equals("/mcp")) {
             if (method.equals("POST")) {
-                handleMcp(new String(body, StandardCharsets.UTF_8), out);
+                handleMcp(new String(body, StandardCharsets.UTF_8), out, accept);
             } else if (method.equals("DELETE")) {
                 writeEmpty(out, 200);
             } else if (method.equals("GET")) {
-                writeJson(out, 405, new JSONObject().put("error", "Use POST /mcp").toString());
+                if (accept.contains("text/event-stream") && !accept.contains("text/html")
+                        && !accept.contains("application/json") && !accept.contains("*/*")) {
+                    // No server-initiated stream. The spec allows 405 for GET.
+                    writeEmpty(out, 405);
+                } else if (accept.contains("text/html")) {
+                    writeHtml(out, 200, infoPage());
+                } else {
+                    JSONObject info = new JSONObject();
+                    info.put("name", "forkbench-android");
+                    info.put("transport", "streamable-http");
+                    info.put("auth", "none");
+                    info.put("message", "POST JSON-RPC to this address. No login needed.");
+                    writeJson(out, 200, info.toString(), null);
+                }
             } else {
                 writeEmpty(out, 405);
             }
             return;
         }
 
-        writeJson(out, 404, new JSONObject().put("error", "Not found").toString());
+        writeJson(out, 404, new JSONObject().put("error", "Not found").toString(), null);
     }
 
-    private void handleMcp(String body, OutputStream out) throws Exception {
-        JSONObject req;
-        try {
-            req = new JSONObject(body);
-        } catch (Exception e) {
-            writeJson(out, 200, rpcError(null, -32700, "Parse error").toString());
+    private String infoPage() {
+        String address = "http://127.0.0.1:" + (port > 0 ? port : FIRST_PORT) + "/mcp";
+        return "<!doctype html><html><head><meta charset=\"utf-8\">" +
+                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                "<title>Forkbench MCP</title></head>" +
+                "<body style=\"background:#121418;color:#E6E8EB;font-family:sans-serif;padding:24px;line-height:1.5\">" +
+                "<h2>Forkbench MCP server is running</h2>" +
+                "<p>This is a Streamable HTTP MCP endpoint. No login is needed.</p>" +
+                "<p>MCP address:<br><code>" + address + "</code></p>" +
+                "<p>Send JSON-RPC with HTTP POST to this address. An AI client on this device can " +
+                "connect to it. Keep the Forkbench app open while the client is connected.</p>" +
+                "<p>In the browser you only see this page. That is normal.</p>" +
+                "</body></html>";
+    }
+
+    private void handleMcp(String body, OutputStream out, String accept) throws Exception {
+        boolean wantsSse = accept.contains("text/event-stream") && !accept.contains("application/json") && !accept.contains("*/*");
+        String trimmed = body == null ? "" : body.trim();
+        if (trimmed.isEmpty()) {
+            writeJson(out, 200, rpcError(null, -32700, "Parse error").toString(), null);
+            return;
+        }
+        if (trimmed.startsWith("[")) {
+            JSONArray batch;
+            try {
+                batch = new JSONArray(trimmed);
+            } catch (Exception e) {
+                writeJson(out, 200, rpcError(null, -32700, "Parse error").toString(), null);
+                return;
+            }
+            JSONArray results = new JSONArray();
+            for (int i = 0; i < batch.length(); i++) {
+                JSONObject item = batch.optJSONObject(i);
+                if (item == null) {
+                    results.put(rpcError(null, -32600, "Invalid request"));
+                    continue;
+                }
+                JSONObject r = processRpc(item);
+                if (r != null) results.put(r);
+            }
+            if (results.length() == 0) {
+                writeEmpty(out, 202);
+                return;
+            }
+            String payload = results.toString();
+            if (wantsSse) writeSse(out, payload, null);
+            else writeJson(out, 200, payload, null);
             return;
         }
 
-        String method = req.optString("method", "");
-        boolean isNotification = !req.has("id");
-        if (isNotification || method.startsWith("notifications/")) {
+        JSONObject req;
+        try {
+            req = new JSONObject(trimmed);
+        } catch (Exception e) {
+            writeJson(out, 200, rpcError(null, -32700, "Parse error").toString(), null);
+            return;
+        }
+
+        JSONObject resp = processRpc(req);
+        if (resp == null) {
             writeEmpty(out, 202);
             return;
         }
+        String sessionId = null;
+        if ("initialize".equals(req.optString("method", ""))) {
+            sessionId = UUID.randomUUID().toString();
+            resp.put("jsonrpc", "2.0");
+        }
+        if (wantsSse) writeSse(out, resp.toString(), sessionId);
+        else writeJson(out, 200, resp.toString(), sessionId);
+    }
+
+    /** Returns the JSON-RPC response, or null for a notification. */
+    private JSONObject processRpc(JSONObject req) throws Exception {
+        String method = req.optString("method", "");
+        boolean isNotification = !req.has("id");
+        if (isNotification || method.startsWith("notifications/")) return null;
 
         Object id = req.opt("id");
         JSONObject params = req.optJSONObject("params") != null ? req.optJSONObject("params") : new JSONObject();
@@ -283,20 +377,22 @@ public class McpServer {
                 result = new JSONObject().put("tools", new JSONArray(TOOLS_JSON));
             } else if (method.equals("tools/call")) {
                 result = callTool(params);
+            } else if (method.equals("resources/list")) {
+                result = new JSONObject().put("resources", new JSONArray());
+            } else if (method.equals("prompts/list")) {
+                result = new JSONObject().put("prompts", new JSONArray());
             } else {
-                writeJson(out, 200, rpcError(id, -32601, "Method not found: " + method).toString());
-                return;
+                return rpcError(id, -32601, "Method not found: " + method);
             }
         } catch (Exception e) {
-            writeJson(out, 200, rpcError(id, -32603, String.valueOf(e.getMessage())).toString());
-            return;
+            return rpcError(id, -32603, String.valueOf(e.getMessage()));
         }
 
         JSONObject resp = new JSONObject();
         resp.put("jsonrpc", "2.0");
         resp.put("id", id);
         resp.put("result", result);
-        writeJson(out, 200, resp.toString());
+        return resp;
     }
 
     private JSONObject callTool(JSONObject params) throws Exception {
@@ -500,15 +596,48 @@ public class McpServer {
         return trimmed;
     }
 
-    private static void writeJson(OutputStream out, int status, String json) throws Exception {
+    private static final String CORS_HEADERS =
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Access-Control-Expose-Headers: Mcp-Session-Id\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n" +
+            "Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Authorization\r\n";
+
+    private static void writeJson(OutputStream out, int status, String json, String sessionId) throws Exception {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         String head = "HTTP/1.1 " + status + " " + statusText(status) + "\r\n" +
                 "Content-Type: application/json; charset=utf-8\r\n" +
                 "Content-Length: " + body.length + "\r\n" +
+                (sessionId != null ? "Mcp-Session-Id: " + sessionId + "\r\n" : "") +
                 "Connection: close\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
-                "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n" +
-                "Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version\r\n" +
+                CORS_HEADERS +
+                "\r\n";
+        out.write(head.getBytes(StandardCharsets.UTF_8));
+        out.write(body);
+        out.flush();
+    }
+
+    private static void writeSse(OutputStream out, String json, String sessionId) throws Exception {
+        String event = "event: message\ndata: " + json.replace("\n", " ") + "\n\n";
+        byte[] body = event.getBytes(StandardCharsets.UTF_8);
+        String head = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Content-Length: " + body.length + "\r\n" +
+                (sessionId != null ? "Mcp-Session-Id: " + sessionId + "\r\n" : "") +
+                "Connection: close\r\n" +
+                CORS_HEADERS +
+                "\r\n";
+        out.write(head.getBytes(StandardCharsets.UTF_8));
+        out.write(body);
+        out.flush();
+    }
+
+    private static void writeHtml(OutputStream out, int status, String html) throws Exception {
+        byte[] body = html.getBytes(StandardCharsets.UTF_8);
+        String head = "HTTP/1.1 " + status + " " + statusText(status) + "\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\n" +
+                "Content-Length: " + body.length + "\r\n" +
+                "Connection: close\r\n" +
                 "\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
         out.write(body);
@@ -519,9 +648,7 @@ public class McpServer {
         String head = "HTTP/1.1 " + status + " " + statusText(status) + "\r\n" +
                 "Content-Length: 0\r\n" +
                 "Connection: close\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
-                "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n" +
-                "Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version\r\n" +
+                CORS_HEADERS +
                 "\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
         out.flush();
