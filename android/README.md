@@ -38,6 +38,7 @@ Run it from the repository root after `npm ci`.
 - Saving and exporting (`.bbmodel`, textures, models, zips, images) uses the Android save screen. You pick the file name and any folder.
 - A native MCP server listens on `http://127.0.0.1:3010/mcp` (Streamable HTTP, localhost only). It gives MCP clients tools to read and edit the open model: `get_project_info`, `list_elements`, `create_cube`, `update_cube`, `select_elements`, `delete_elements`, `list_textures`. If port 3010 is busy, the app tries 3011 to 3020.
 - A native plugin manager stores Blockbench `.js` plugins in the app's private folder and loads the enabled ones when the page starts. ES module plugins (`import` statements) and desktop-only plugins do not work.
-- Tap the small Android icon in the page header to open the native settings screen (MCP address, MCP switch, plugin list, add and remove plugin).
+- Tap the small Android icon in the page header to open the native settings screen (MCP address, MCP switch, update checker, plugin list, add and remove plugin).
+- The settings screen has an update checker. It asks the GitHub API for the latest release (`FarizGD/forkbench`) and compares the tag `build-<run number>-<run attempt>` with the build number inside the app. If a newer build exists, it shows a download button that opens the APK link in the browser. CI passes the run number and attempt to Gradle as `-PbuildNumber` and `-PbuildAttempt`, which sets the app version and `BuildConfig` fields. Local builds have version `0-0` and count as older than any release.
 - External links open in the system browser.
 - The back button goes back in the web app history first.

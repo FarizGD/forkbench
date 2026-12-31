@@ -2,6 +2,10 @@ plugins {
     id("com.android.application")
 }
 
+// CI passes -PbuildNumber=<run number> -PbuildAttempt=<run attempt>. Local builds are 0.
+val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 0
+val buildAttempt = (project.findProperty("buildAttempt") as String?)?.toIntOrNull() ?: 0
+
 android {
     namespace = "com.forkbench.app"
     compileSdk = 35
@@ -10,8 +14,14 @@ android {
         applicationId = "com.forkbench.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "5.2.4"
+        versionCode = if (buildNumber > 0) buildNumber * 100 + buildAttempt else 1
+        versionName = if (buildNumber > 0) "5.2.4 build-$buildNumber-$buildAttempt" else "5.2.4 dev"
+        buildConfigField("int", "BUILD_NUMBER", "$buildNumber")
+        buildConfigField("int", "BUILD_ATTEMPT", "$buildAttempt")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

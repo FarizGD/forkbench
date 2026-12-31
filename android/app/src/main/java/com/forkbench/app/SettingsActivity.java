@@ -32,6 +32,9 @@ public class SettingsActivity extends Activity {
 
     private LinearLayout pluginList;
     private TextView emptyText;
+    private TextView updateInfo;
+    private Button downloadButton;
+    private String latestApkUrl;
     private boolean changed = false;
 
     @Override
@@ -70,6 +73,22 @@ public class SettingsActivity extends Activity {
         });
         root.addView(startOnOpen);
 
+        // ----- Updates -----
+        root.addView(heading("Updates"));
+        updateInfo = body("Checking for updates...");
+        root.addView(updateInfo);
+
+        Button checkUpdates = new Button(this);
+        checkUpdates.setText("Check for updates");
+        checkUpdates.setOnClickListener(v -> checkForUpdates());
+        root.addView(checkUpdates);
+
+        downloadButton = new Button(this);
+        downloadButton.setText("Download APK");
+        downloadButton.setVisibility(View.GONE);
+        downloadButton.setOnClickListener(v -> openLatestApk());
+        root.addView(downloadButton);
+
         // ----- Plugins -----
         root.addView(heading("Plugins"));
         root.addView(body(
@@ -97,6 +116,49 @@ public class SettingsActivity extends Activity {
                 "The old automatic Downloads/Forkbench folder is not used now."));
 
         refreshPlugins();
+        checkForUpdates();
+    }
+
+    private void checkForUpdates() {
+        updateInfo.setText("Checking for updates...");
+        downloadButton.setVisibility(View.GONE);
+        latestApkUrl = null;
+        UpdateChecker.check((release, error) -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (error != null) {
+                updateInfo.setText("Could not check for updates: " + error);
+                return;
+            }
+            String current = BuildConfig.BUILD_NUMBER > 0
+                    ? "build-" + BuildConfig.BUILD_NUMBER + "-" + BuildConfig.BUILD_ATTEMPT
+                    : "local dev build";
+            if (UpdateChecker.isNewer(release)) {
+                updateInfo.setText(
+                        "Update available: " + release.tag + "\n" +
+                        "You have: " + current + "\n\n" +
+                        "Download the APK, open it, and install it. Android may ask you to allow " +
+                        "installs from this app.");
+                latestApkUrl = release.apkUrl != null && !release.apkUrl.isEmpty()
+                        ? release.apkUrl : release.pageUrl;
+                if (latestApkUrl != null && !latestApkUrl.isEmpty()) {
+                    downloadButton.setText("Download " + release.tag);
+                    downloadButton.setVisibility(View.VISIBLE);
+                }
+            } else {
+                updateInfo.setText("You have the latest build (" + current + ").");
+            }
+        });
+    }
+
+    private void openLatestApk() {
+        if (latestApkUrl == null || latestApkUrl.isEmpty()) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(latestApkUrl));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "No browser found", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private TextView heading(String text) {
