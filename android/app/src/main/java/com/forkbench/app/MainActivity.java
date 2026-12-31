@@ -42,7 +42,9 @@ public class MainActivity extends Activity {
 
     private static final String TAG = "Forkbench";
     private static final String APP_ORIGIN = "appassets.androidplatform.net";
-    private static final String START_URL = "https://" + APP_ORIGIN + "/assets/index.html";
+    // The web build is copied into assets/www/ by sync-web.sh, and "/assets/" maps to the
+    // assets folder root. So the page URL must include the "www/" part.
+    private static final String START_URL = "https://" + APP_ORIGIN + "/assets/www/index.html";
     private static final int REQUEST_FILE_CHOOSER = 1001;
 
     private WebView webView;

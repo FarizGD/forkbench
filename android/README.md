@@ -32,7 +32,7 @@ Run it from the repository root after `npm ci`.
 
 ## What the app adds on top of the web app
 
-- Assets are served through `https://appassets.androidplatform.net/assets/` with `WebViewAssetLoader`.
+- Assets are served through `https://appassets.androidplatform.net/assets/www/` with `WebViewAssetLoader`. The page URL is `https://appassets.androidplatform.net/assets/www/index.html`.
 - System bar and keyboard insets are applied so the UI does not draw under the status bar.
 - Exported files (`.bbmodel`, textures, models, zips, images) are saved to `Downloads/Forkbench/`.
 - Opening files uses the system file picker.
