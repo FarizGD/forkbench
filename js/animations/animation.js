@@ -1491,9 +1491,11 @@ BARS.defineActions(function() {
 								let alpha = Math.getLerp(prev.time, next.time, kf.time);
 								let axes = ['x', 'y', 'z'];
 								let interpolated_value;
+								let easing_mode = Keyframe.isEasing(prev.interpolation) ? prev.interpolation : (Keyframe.isEasing(next.interpolation) ? next.interpolation : null);
+								if (easing_mode) alpha = Keyframe.applyEasing(easing_mode, alpha);
 								if (
-									prev.interpolation === 'linear' &&
-									(next.interpolation === 'linear' || next.interpolation === 'step')
+									(prev.interpolation === 'linear' || Keyframe.isEasing(prev.interpolation)) &&
+									(next.interpolation === 'linear' || next.interpolation === 'step' || Keyframe.isEasing(next.interpolation))
 								) {
 									interpolated_value = axes.map(axis => prev.getLerp(next, axis, alpha));
 

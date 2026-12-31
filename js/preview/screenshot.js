@@ -1,6 +1,134 @@
 import { Filesystem } from "../file_system";
 import { currentwindow, fs, nativeImage } from "../native_apis";
 import { applyPalette, quantize } from "../util/gif";
+import { FFmpeg } from "../../node_modules/@ffmpeg/ffmpeg/dist/esm/index.js";
+
+// FFmpeg (WebAssembly build) used for MP4 / WebM video export.
+let ffmpeg_instance = null;
+let ffmpeg_loading = null;
+
+function getFFmpeg() {
+	if (ffmpeg_instance) return Promise.resolve(ffmpeg_instance);
+	if (!ffmpeg_loading) {
+		ffmpeg_loading = (async () => {
+			const ff = new FFmpeg();
+			ff.on('log', ({ message }) => { console.log('[ffmpeg] ' + message); });
+			const base = new URL('assets/ffmpeg/', location.href).href;
+			await ff.load({
+				coreURL: base + 'ffmpeg-core.js',
+				wasmURL: base + 'ffmpeg-core.wasm',
+				classWorkerURL: base + 'ffmpeg-worker.js',
+			});
+			ffmpeg_instance = ff;
+			return ff;
+		})().catch(err => {
+			ffmpeg_loading = null;
+			throw err;
+		});
+	}
+	return ffmpeg_loading;
+}
+
+function canvasToPNGBytes(canvas) {
+	const data_url = canvas.toDataURL('image/png');
+	const binary = atob(data_url.slice(data_url.indexOf(',') + 1));
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
+function bytesToDataURL(bytes, mime) {
+	let binary = '';
+	const chunk = 0x8000;
+	for (let i = 0; i < bytes.length; i += chunk) {
+		binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+	}
+	return 'data:' + mime + ';base64,' + btoa(binary);
+}
+
+function createVideoFormat(ext, title, mime) {
+	return {
+		name: title,
+		video: true,
+		interval: v => v.interval,
+		async prepare(vars, options) {
+			Blockbench.setStatusBarText('Loading video encoder...');
+			vars.ff = await getFFmpeg();
+			vars.frame_writes = [];
+			vars.video_index = 0;
+			vars.video_ext = ext;
+			vars.video_mime = mime;
+			vars.video_options = options;
+		},
+		frameRendered(vars, canvas) {
+			const name = 'frame' + String(vars.video_index).padStart(5, '0') + '.png';
+			vars.video_index++;
+			const bytes = canvasToPNGBytes(canvas);
+			vars.frame_writes.push(vars.ff.writeFile(name, bytes).catch(err => {
+				console.error('[ffmpeg] write frame failed', err);
+			}));
+		},
+		async process(vars, options) {
+			const ff = vars.ff;
+			const ext = vars.video_ext;
+			const total = vars.video_index;
+			const fps = Math.max(1, Math.round(1000 / vars.interval * 100) / 100);
+			const quality = options.quality || 'medium';
+			const crf = quality === 'high' ? '18' : (quality === 'low' ? '30' : '23');
+			const bitrate = quality === 'high' ? '4M' : (quality === 'low' ? '800k' : '2M');
+			const out_name = 'output.' + ext;
+			const job = { phase: 'encoding', format: ext, frames: total, output: null, error: null };
+			Screencam.active_video_export = job;
+			try {
+				if (!total) throw new Error('No frames were recorded');
+				Blockbench.setStatusBarText('Encoding ' + ext.toUpperCase() + ' (' + total + ' frames)...');
+				await Promise.allSettled(vars.frame_writes);
+				const args = ['-y', '-framerate', String(fps), '-i', 'frame%05d.png', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2'];
+				if (ext === 'webm') {
+					args.push('-c:v', 'libvpx', '-b:v', bitrate, '-deadline', 'good', '-cpu-used', '4', '-pix_fmt', 'yuv420p');
+				} else {
+					args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart');
+				}
+				args.push(out_name);
+				await ff.exec(args);
+				const data = await ff.readFile(out_name);
+				if (!data || !data.byteLength) throw new Error('Encoder returned an empty file');
+				const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+				const blob = new Blob([bytes], { type: vars.video_mime });
+				const data_url = bytesToDataURL(bytes, vars.video_mime);
+				const base_name = (window.Project && Project.name ? Project.name.replace(/\.geo$/, '') : 'animation');
+				const file_name = base_name + '.' + ext;
+				Blockbench.setProgress();
+				Blockbench.setStatusBarText();
+				job.phase = 'done';
+				job.output = { name: file_name, size: bytes.length, frames: total, fps: fps, width: vars.canvas_width, height: vars.canvas_height };
+				if (vars.cb) vars.cb(data_url);
+				else {
+					Blockbench.export({
+						resource_id: 'video_export',
+						type: 'Video',
+						extensions: [ext],
+						name: base_name,
+						content: blob,
+						savetype: 'binary',
+					});
+				}
+			} catch (err) {
+				console.error('[ffmpeg] export failed', err);
+				job.phase = 'error';
+				job.error = String(err && err.message || err);
+				Blockbench.setProgress();
+				Blockbench.setStatusBarText();
+				Blockbench.showQuickMessage('Video export failed: ' + job.error, 4000);
+			} finally {
+				for (let i = 0; i < total; i++) {
+					try { await ff.deleteFile('frame' + String(i).padStart(5, '0') + '.png'); } catch (e) {}
+				}
+				try { await ff.deleteFile(out_name); } catch (e) {}
+			}
+		},
+	};
+}
 
 function createEmptyCanvas(width, height) {
 	let canvas = document.createElement('canvas');
@@ -17,6 +145,7 @@ export const ScreencamGIFFormats = {
 		name: 'dialog.create_gif.format.gif',
 		interval: v => Math.max(Math.round(v.interval / 10) * 10, 20),
 		async process(vars, options) {
+			Screencam.active_video_export = {phase: 'encoding', format: 'gif', frames: vars.frame_canvases.length, output: null, error: null};
 			vars.gif = GIFEnc.GIFEncoder()
 			if (!options.silent) {
 				Screencam.processing_gif = vars.gif;
@@ -58,6 +187,10 @@ export const ScreencamGIFFormats = {
 			var reader = new FileReader();
 			reader.onload = () => {
 				delete Screencam.processing_gif;
+				if (Screencam.active_video_export) {
+					Screencam.active_video_export.phase = 'done';
+					Screencam.active_video_export.output = {format: 'gif', size: blob.size, frames: vars.frame_canvases.length};
+				}
 				Screencam.returnScreenshot(reader.result, vars.cb, blob);
 			}
 			reader.readAsDataURL(blob);
@@ -115,7 +248,9 @@ export const ScreencamGIFFormats = {
 				})
 			})
 		}
-	}
+	},
+	mp4: createVideoFormat('mp4', 'MP4 Video', 'video/mp4'),
+	webm: createVideoFormat('webm', 'WebM Video', 'video/webm'),
 }
 
 export const Screencam = {
@@ -136,6 +271,7 @@ export const Screencam = {
 			}},
 			length: 	{label: 'dialog.create_gif.length', type: 'number', value: 5, min: 0.1, step: 0.25, condition: (form) => ['seconds', 'frames'].includes(form.length_mode)},
 			fps: 		{label: 'dialog.create_gif.fps', type: 'number', value: 20, min: 0.5, max: 120},
+			quality: 	{label: 'Video quality', type: 'select', value: 'medium', options: {high: 'High', medium: 'Medium', low: 'Low'}, condition: form => ['mp4', 'webm'].includes(form.format)},
 			resolution: {type: 'vector', label: 'dialog.advanced_screenshot.resolution', dimensions: 2, linked_ratio: false, value: [500, 500], toggle_enabled: true, toggle_default: false},
 			zoom: 		{type: 'number', label: 'dialog.advanced_screenshot.zoom', value: 42, toggle_enabled: true, toggle_default: false},
 			'_2': '_',
@@ -510,7 +646,19 @@ export const Screencam = {
 				case 'animation': return Timeline.time / (vars.animation.length-(vars.interval/1000)); break;
 			}
 		}
-		function startRecording() {
+		async function startRecording() {
+			if (ScreencamGIFFormats[options.format].prepare) {
+				try {
+					await ScreencamGIFFormats[options.format].prepare(vars, options);
+				} catch (err) {
+					console.error('[ffmpeg] prepare failed', err);
+					Blockbench.setProgress();
+					Blockbench.setStatusBarText();
+					Blockbench.showQuickMessage('Cannot start encoder: ' + String(err && err.message || err), 4000);
+					if (vars.frame) vars.frame.remove();
+					return;
+				}
+			}
 			vars.canvas_width = Math.round(Math.clamp((vars.preview.width - vars.crop.left - vars.crop.right) * window.devicePixelRatio, 24, 4000));
 			vars.canvas_height = Math.round(Math.clamp((vars.preview.height - vars.crop.top - vars.crop.bottom) * window.devicePixelRatio, 24, 4000));
 	

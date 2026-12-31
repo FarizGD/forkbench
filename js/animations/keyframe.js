@@ -630,9 +630,30 @@ export class Keyframe {
 	Keyframe.selected = [];
 	Keyframe.interpolation = {
 		linear: 'linear',
+		ease: 'ease',
+		ease_in: 'ease_in',
+		ease_out: 'ease_out',
+		ease_in_out: 'ease_in_out',
+		snappy: 'snappy',
 		catmullrom: 'catmullrom',
 		bezier: 'bezier',
 		step: 'step',
+	}
+	Keyframe.easing_modes = ['ease', 'ease_in', 'ease_out', 'ease_in_out', 'snappy'];
+	Keyframe.isEasing = function(mode) {
+		return this.easing_modes.includes(mode);
+	}
+	/** Maps linear progress 0..1 to eased progress for an easing mode. */
+	Keyframe.applyEasing = function(mode, alpha) {
+		alpha = Math.clamp(alpha, 0, 1);
+		switch (mode) {
+			case 'ease': return alpha * alpha * (3 - 2 * alpha);
+			case 'ease_in': return alpha * alpha * alpha;
+			case 'ease_out': { let t = 1 - alpha; return 1 - t * t * t; }
+			case 'ease_in_out': return alpha < 0.5 ? 4 * alpha * alpha * alpha : 1 - Math.pow(-2 * alpha + 2, 3) / 2;
+			case 'snappy': { let t = 1 - alpha; return 1 - t * t * t * t * t; }
+			default: return alpha;
+		}
 	}
 
 // Misc Functions
@@ -1076,6 +1097,11 @@ BARS.defineActions(function() {
 		condition: () => Animator.open && Timeline.selected.length && Timeline.selected.find(kf => kf.transform),
 		options: {
 			linear: true,
+			ease: true,
+			ease_in: true,
+			ease_out: true,
+			ease_in_out: true,
+			snappy: true,
 			catmullrom: true,
 			bezier: true,
 			step: true,

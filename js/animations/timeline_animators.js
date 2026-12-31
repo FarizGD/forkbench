@@ -493,6 +493,9 @@ export class BoneAnimator extends GeneralAnimator {
 			let no_interpolations = Blockbench.hasFlag('no_interpolations')
 			let alpha = Math.getLerp(before_time, after_time, time)
 			let {linear, step, catmullrom, bezier} = Keyframe.interpolation;
+			let is_easing = mode => Keyframe.isEasing(mode);
+			let easing_mode = is_easing(before.interpolation) ? before.interpolation : (is_easing(after.interpolation) ? after.interpolation : null);
+			if (easing_mode && !no_interpolations && !use_quaternions) alpha = Keyframe.applyEasing(easing_mode, alpha);
 
 			let event_result = Blockbench.dispatchEvent('interpolate_keyframes', {
 				animator: this,
@@ -516,7 +519,8 @@ export class BoneAnimator extends GeneralAnimator {
 				let quat_before = before.getFixed(1, true);
 				let quat_after = after.getFixed(0, true);
 
-				let slerp = quat_before.slerp(quat_after, alpha);
+				let quat_alpha = (easing_mode && !no_interpolations) ? Keyframe.applyEasing(easing_mode, alpha) : alpha;
+				let slerp = quat_before.slerp(quat_after, quat_alpha);
 				Reusable.euler2.order = this.group.scene_object.rotation.order;
 				let euler = Reusable.euler2.setFromQuaternion(slerp);
 				let fix = this.group.scene_object.fix_rotation;
@@ -536,8 +540,8 @@ export class BoneAnimator extends GeneralAnimator {
 				}
 
 			} else if (no_interpolations || (
-				before.interpolation === linear &&
-				(after.interpolation === linear || after.interpolation === step)
+				(before.interpolation === linear || is_easing(before.interpolation)) &&
+				(after.interpolation === linear || after.interpolation === step || is_easing(after.interpolation))
 			)) {
 				if (no_interpolations) {
 					alpha = Math.round(alpha)

@@ -285,6 +285,11 @@ function setupSettings() {
 	new Setting('animation_snap',					{category: 'defaults', value: 24, type: 'number'});
 	new Setting('default_keyframe_interpolation',	{category: 'defaults', value: 'linear', type: 'select', options: {
 		linear: 'action.keyframe_interpolation.linear',
+		ease: 'action.keyframe_interpolation.ease',
+		ease_in: 'action.keyframe_interpolation.ease_in',
+		ease_out: 'action.keyframe_interpolation.ease_out',
+		ease_in_out: 'action.keyframe_interpolation.ease_in_out',
+		snappy: 'action.keyframe_interpolation.snappy',
 		catmullrom: 'action.keyframe_interpolation.catmullrom',
 		bezier: 'action.keyframe_interpolation.bezier',
 		step: 'action.keyframe_interpolation.step',

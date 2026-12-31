@@ -1823,7 +1823,7 @@ Interface.definePanels(() => {
 											@mousedown="dragKeyframes(keyframe, $event)" @touchstart="dragKeyframes(keyframe, $event)"
 											@contextmenu.prevent.stop="keyframe.showContextMenu($event)"
 										>
-											<i class="icon-keyframe_smooth" v-if="keyframe.interpolation == 'catmullrom'"></i>
+											<i class="icon-keyframe_smooth" v-if="keyframe.interpolation == 'catmullrom' || ['ease','ease_in','ease_out','ease_in_out','snappy'].includes(keyframe.interpolation)"></i>
 											<i class="icon-keyframe_step" v-else-if="keyframe.interpolation == 'step'"></i>
 											<i :class="keyframe.data_points.length == 1 ? 'icon-keyframe_bezier' : 'icon-keyframe_discontinuous_bezier'" v-else-if="keyframe.interpolation == 'bezier'"></i>
 											<i :class="keyframe.data_points.length == 1 ? 'icon-keyframe' : 'icon-keyframe_discontinuous'" v-else></i>
@@ -1881,7 +1881,7 @@ Interface.definePanels(() => {
 										@mousedown="dragKeyframes(keyframe, $event)" @touchstart="dragKeyframes(keyframe, $event)"
 										@contextmenu.prevent.stop="keyframe.showContextMenu($event)"
 									>
-										<i class="icon-keyframe_smooth" v-if="keyframe.interpolation == 'catmullrom'"></i>
+										<i class="icon-keyframe_smooth" v-if="keyframe.interpolation == 'catmullrom' || ['ease','ease_in','ease_out','ease_in_out','snappy'].includes(keyframe.interpolation)"></i>
 										<i class="icon-keyframe_step" v-else-if="keyframe.interpolation == 'step'"></i>
 										<!--i :class="keyframe.data_points.length == 1 ? 'icon-keyframe_bezier' : 'icon-keyframe_discontinuous_bezier'" v-else-if="keyframe.interpolation == 'bezier'"></i (looks better without hourglass in graph editor) -->
 										<i :class="keyframe.data_points.length == 1 ? 'icon-keyframe' : 'icon-keyframe_discontinuous'" v-else></i>

@@ -195,6 +195,7 @@
 	},
 	"dependencies": {
 		"@electron/remote": "^2.1.2",
+		"@ffmpeg/ffmpeg": "^0.12.10",
 		"electron-color-picker": "^0.2.0",
 		"electron-updater": "^6.7.3"
 	}

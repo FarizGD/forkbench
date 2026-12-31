@@ -369,12 +369,20 @@ public class McpServer {
                 result = new JSONObject();
                 result.put("protocolVersion", requested.isEmpty() ? PROTOCOL_VERSION : requested);
                 result.put("capabilities", new JSONObject().put("tools", new JSONObject().put("listChanged", false)));
-                result.put("serverInfo", new JSONObject().put("name", "forkbench-android").put("version", "1.0.0"));
-                result.put("instructions", "Forkbench (Blockbench) on Android. Use the tools to read and change the open 3D model.");
+                result.put("serverInfo", new JSONObject().put("name", "forkbench-android").put("version", "2.0.0"));
+                result.put("instructions", "Forkbench (Blockbench) on Android. You can read and change the whole app: project, cubes, groups, textures, Minecraft blocks, animations, keyframes with easing, settings, actions, camera, screenshots and MP4/WebM/GIF export. Use run_script for any API that has no dedicated tool.");
             } else if (method.equals("ping")) {
                 result = new JSONObject();
             } else if (method.equals("tools/list")) {
-                result = new JSONObject().put("tools", new JSONArray(TOOLS_JSON));
+                // Ask the page for the full tool list, so new tools ship with the web bundle.
+                JSONArray tools = null;
+                String rawTools = jsRunner.run("(function(){try{return JSON.stringify(window.ForkbenchMCP ? window.ForkbenchMCP.schemas() : null);}catch(e){return null;}})()");
+                if (rawTools != null && !rawTools.isEmpty() && !rawTools.equals("null")) {
+                    try {
+                        tools = new JSONArray(rawTools);
+                    } catch (Exception ignored) {}
+                }
+                result = new JSONObject().put("tools", tools != null ? tools : new JSONArray(TOOLS_JSON));
             } else if (method.equals("tools/call")) {
                 result = callTool(params);
             } else if (method.equals("resources/list")) {
@@ -434,139 +442,10 @@ public class McpServer {
     }
 
     private static String toolScript(String name, String args) {
-        switch (name) {
-            case "get_project_info":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        return JSON.stringify({
-                          name: Project.name || '',
-                          format: (typeof Format !== 'undefined' && Format) ? Format.id : '',
-                          mode: (typeof Mode !== 'undefined' && Mode) ? Mode.id : '',
-                          cubes: Cube.all.length,
-                          groups: Group.all.length,
-                          textures: Texture.all.length,
-                          selected: Cube.selected.map(function(c){ return c.name || c.uuid; }),
-                          selected_groups: Group.multi_selected.map(function(g){ return g.name; })
-                        });
-                        """);
-            case "list_elements":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        var type = (a && a.type) || 'cube';
-                        var out = {};
-                        if (type === 'cube' || type === 'all') {
-                          out.cubes = Cube.all.map(function(c){
-                            return {uuid: c.uuid, name: c.name, from: c.from.slice(), to: c.to.slice(), origin: c.origin.slice(),
-                              rotation: c.rotation.slice(), color: c.color, visible: c.visibility, selected: !!c.selected,
-                              parent: c.parent ? c.parent.name : null};
-                          });
-                        }
-                        if (type === 'group' || type === 'all') {
-                          out.groups = Group.all.map(function(g){
-                            return {uuid: g.uuid, name: g.name, origin: g.origin.slice(), rotation: g.rotation.slice(),
-                              selected: !!g.selected, parent: g.parent ? g.parent.name : null};
-                          });
-                        }
-                        out.selected = Cube.selected.map(function(c){ return c.name || c.uuid; });
-                        return JSON.stringify(out);
-                        """);
-            case "create_cube":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        if (typeof Modes !== 'undefined' && !Modes.edit) throw new Error('Switch to Edit mode first');
-                        var size = (Array.isArray(a.size) && a.size.length === 3) ? a.size : [1, 1, 1];
-                        var pos = (Array.isArray(a.position) && a.position.length === 3) ? a.position : [0, 0, 0];
-                        Undo.initEdit({outliner: true, elements: [], selection: true});
-                        var cube = new Cube({
-                          name: a.name || 'cube',
-                          from: pos.slice(),
-                          to: [pos[0] + size[0], pos[1] + size[1], pos[2] + size[2]]
-                        }).init();
-                        if (typeof a.color === 'number') cube.color = a.color;
-                        if (!cube.box_uv) cube.mapAutoUV();
-                        unselectAllElements();
-                        cube.select();
-                        Canvas.updateView({elements: [cube], element_aspects: {transform: true, geometry: true, faces: true}});
-                        Undo.finishEdit('MCP: add cube', {outliner: true, elements: [cube], selection: true});
-                        Blockbench.dispatchEvent('add_cube', {object: cube});
-                        return JSON.stringify({ok: true, cube: {uuid: cube.uuid, name: cube.name, from: cube.from.slice(), to: cube.to.slice()}});
-                        """);
-            case "update_cube":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        var cube = null;
-                        if (a.uuid) cube = Cube.all.find(function(c){ return c.uuid === a.uuid; });
-                        if (!cube && a.name) cube = Cube.all.find(function(c){ return c.name === a.name; });
-                        if (!cube) throw new Error('Cube not found: ' + (a.name || a.uuid || '(no name)'));
-                        Undo.initEdit({elements: [cube]});
-                        if (typeof a.newName === 'string' && a.newName) cube.name = a.newName;
-                        if (Array.isArray(a.size) && a.size.length === 3) {
-                          cube.to[0] = cube.from[0] + a.size[0];
-                          cube.to[1] = cube.from[1] + a.size[1];
-                          cube.to[2] = cube.from[2] + a.size[2];
-                        }
-                        if (Array.isArray(a.position) && a.position.length === 3) {
-                          var sx = cube.to[0] - cube.from[0], sy = cube.to[1] - cube.from[1], sz = cube.to[2] - cube.from[2];
-                          cube.from = [a.position[0], a.position[1], a.position[2]];
-                          cube.to = [a.position[0] + sx, a.position[1] + sy, a.position[2] + sz];
-                        }
-                        if (Array.isArray(a.rotation) && a.rotation.length === 3) cube.rotation = [a.rotation[0], a.rotation[1], a.rotation[2]];
-                        if (Array.isArray(a.origin) && a.origin.length === 3) cube.origin = [a.origin[0], a.origin[1], a.origin[2]];
-                        if (typeof a.color === 'number') cube.color = a.color;
-                        if (typeof a.visible === 'boolean') cube.visibility = a.visible;
-                        Canvas.updateView({elements: [cube], element_aspects: {transform: true, geometry: true, faces: true}});
-                        Undo.finishEdit('MCP: update cube', {elements: [cube]});
-                        return JSON.stringify({ok: true, cube: {uuid: cube.uuid, name: cube.name, from: cube.from.slice(), to: cube.to.slice()}});
-                        """);
-            case "select_elements":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        var names = (Array.isArray(a.names) && a.names.length) ? a.names : [];
-                        if (!names.length) throw new Error('Provide at least one name or uuid');
-                        unselectAllElements();
-                        var picked = [];
-                        names.forEach(function(n){
-                          var c = Cube.all.find(function(x){ return x.uuid === n || x.name === n; });
-                          if (c) { c.select(); picked.push(c.name || c.uuid); }
-                        });
-                        Canvas.updateView({elements: Cube.all, element_aspects: {transform: true}});
-                        return JSON.stringify({selected: picked});
-                        """);
-            case "delete_elements":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        var names = (Array.isArray(a.names) && a.names.length) ? a.names : [];
-                        var targets = [];
-                        if (names.length) {
-                          names.forEach(function(n){
-                            var c = Cube.all.find(function(x){ return x.uuid === n || x.name === n; });
-                            if (c && targets.indexOf(c) < 0) targets.push(c);
-                          });
-                        } else {
-                          targets = Cube.selected.slice();
-                        }
-                        if (!targets.length) throw new Error('No cube found or selected to delete');
-                        var deleted = targets.map(function(t){ return t.name || t.uuid; });
-                        Undo.initEdit({outliner: true, elements: targets.slice(), selection: true});
-                        targets.forEach(function(el){ el.remove(); });
-                        Canvas.updateView({elements: Cube.all, element_aspects: {transform: true, geometry: true, faces: true}});
-                        Undo.finishEdit('MCP: delete cubes', {outliner: true, elements: targets.slice(), selection: true});
-                        return JSON.stringify({deleted: deleted});
-                        """);
-            case "list_textures":
-                return wrap(args, """
-                        if (!window.Blockbench || !window.Project) throw new Error('The model editor is not ready');
-                        return JSON.stringify({textures: Texture.all.map(function(t){
-                          return {uuid: t.uuid, name: t.name, width: t.width, height: t.height, selected: !!t.selected};
-                        })});
-                        """);
-            default:
-                return null;
-        }
-    }
-
-    private static String wrap(String args, String body) {
-        return "(function(){try{var a=" + args + ";" + body +
+        return "(function(){try{var a=" + args + ";" +
+                "if(!window.ForkbenchMCP) throw new Error('Forkbench MCP is not ready. Wait for the editor to load.');" +
+                "var r=window.ForkbenchMCP.call(" + JSONObject.quote(name) + ", a);" +
+                "return JSON.stringify(r === undefined ? {ok:true} : r);" +
                 "}catch(e){return JSON.stringify({error:String(e&&e.message||e)});}})()";
     }
 
