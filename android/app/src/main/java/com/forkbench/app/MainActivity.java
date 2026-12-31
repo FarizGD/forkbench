@@ -354,10 +354,12 @@ public class MainActivity extends Activity {
 
     /** Serves /plugins/<name>.js from the app's private plugins folder. */
     private android.webkit.WebResourceResponse servePlugin(String path) {
-        String prefix = "/plugins/";
-        if (path == null || !path.startsWith(prefix)) return null;
-        String name = path.substring(prefix.length());
-        if (name.isEmpty() || name.contains("/") || name.contains("..") || !name.endsWith(".js")) return null;
+        // WebViewAssetLoader strips the "/plugins/" prefix, so path is usually just "name.js".
+        if (path == null) return null;
+        String name = path;
+        if (name.startsWith("/plugins/")) name = name.substring("/plugins/".length());
+        while (name.startsWith("/")) name = name.substring(1);
+        if (name.isEmpty() || name.contains("/") || name.contains("\\") || name.contains("..") || !name.endsWith(".js")) return null;
         File file = new File(PluginStore.dir(this), name);
         if (!file.isFile()) return null;
         try {
@@ -440,11 +442,14 @@ public class MainActivity extends Activity {
         js.append("names.forEach(function(name){ if(window.__fbPluginsQueued[name]) return; window.__fbPluginsQueued[name]=true;");
         js.append("var id=name.replace(/\\.js$/i,'');");
         js.append("(function wait(){ if(!ready()){ setTimeout(wait,300); return; }");
-        js.append("if(Plugins.registered[id]) return;");
-        js.append("var p=new Plugin(id,{title:id,author:'Local',version:'1.0.0'}); p.source='file'; p.installed=true; Plugins.registered[id]=p;");
         js.append("fetch(location.origin+'/plugins/'+encodeURIComponent(name),{cache:'no-store'})");
         js.append(".then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.text(); })");
-        js.append(".then(function(src){ try { var fn=new Function('requireNativeModule','require', src+'\\n//# sourceURL=PLUGINS/(Plugin):'+id+'.js'); fn(undefined, undefined); console.log('[Forkbench] Plugin loaded: '+id); } catch(e){ console.error('[Forkbench] Plugin failed: '+id, e); } })");
+        js.append(".then(function(src){ try {");
+        js.append("var p=new Plugin('unknown',{title:id,author:'Local',version:'1.0.0'}); p.source='file'; p.installed=true; Plugins.registered.unknown=p;");
+        js.append("var fn=new Function('requireNativeModule','require', src+'\\n//# sourceURL=PLUGINS/(Plugin):'+id+'.js'); fn(undefined, undefined);");
+        js.append("if(Plugins.registered.unknown===p) delete Plugins.registered.unknown;");
+        js.append("console.log('[Forkbench] Plugin loaded: '+id+', registered: '+Object.keys(Plugins.registered).join(','));");
+        js.append("} catch(e){ console.error('[Forkbench] Plugin failed: '+id, e); } })");
         js.append(".catch(function(e){ console.error('[Forkbench] Plugin fetch failed: '+id, e); });");
         js.append("})(); }); })();");
         return js.toString();
