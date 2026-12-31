@@ -24,9 +24,23 @@ android {
         buildConfig = true
     }
 
+    // One fixed key for all builds, so every new APK installs over the old one.
+    signingConfigs {
+        create("forkbench") {
+            storeFile = rootProject.file("keystore/forkbench.jks")
+            storePassword = "forkbench"
+            keyAlias = "forkbench"
+            keyPassword = "forkbench"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("forkbench")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("forkbench")
         }
     }
 

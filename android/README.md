@@ -19,6 +19,8 @@ cd android
 
 The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
+All builds are signed with the same key in `android/keystore/forkbench.jks`. A new build installs over the old one without an uninstall. Do not change or delete this key, or Android will refuse the next update. Builds made before this key was added used a random debug key, so uninstall the old app one time before you install a new build.
+
 ## Update the web app
 
 After changing files in `js/`, `css/` or `assets/`, rebuild and copy the web files into the
