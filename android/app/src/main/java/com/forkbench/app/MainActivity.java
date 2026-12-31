@@ -68,17 +68,20 @@ public class MainActivity extends Activity {
         root.addView(webView);
         setContentView(root);
 
-        // Let the page draw behind the system bars, then pad the WebView by the real insets.
-        webView.setOnApplyWindowInsetsListener((v, insets) -> {
+        // Let the page draw behind the system bars, then pad the root layout by the real
+        // insets. WebView can ignore its own padding, but a FrameLayout moves its child
+        // inside its padding.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Insets bars = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
             } else {
                 v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                         insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                return insets.consumeSystemWindowInsets();
             }
-            return insets;
         });
 
         WebSettings settings = webView.getSettings();
