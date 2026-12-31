@@ -34,7 +34,10 @@ Run it from the repository root after `npm ci`.
 
 - Assets are served through `https://appassets.androidplatform.net/assets/www/` with `WebViewAssetLoader`. The page URL is `https://appassets.androidplatform.net/assets/www/index.html`.
 - System bar and keyboard insets are applied so the UI does not draw under the status bar.
-- Exported files (`.bbmodel`, textures, models, zips, images) are saved to `Downloads/Forkbench/`.
-- Opening files uses the system file picker.
+- Opening files uses the system file picker. You can pick any folder.
+- Saving and exporting (`.bbmodel`, textures, models, zips, images) uses the Android save screen. You pick the file name and any folder.
+- A native MCP server listens on `http://127.0.0.1:3010/mcp` (Streamable HTTP, localhost only). It gives MCP clients tools to read and edit the open model: `get_project_info`, `list_elements`, `create_cube`, `update_cube`, `select_elements`, `delete_elements`, `list_textures`. If port 3010 is busy, the app tries 3011 to 3020.
+- A native plugin manager stores Blockbench `.js` plugins in the app's private folder and loads the enabled ones when the page starts. ES module plugins (`import` statements) and desktop-only plugins do not work.
+- Tap the small Android icon in the page header to open the native settings screen (MCP address, MCP switch, plugin list, add and remove plugin).
 - External links open in the system browser.
 - The back button goes back in the web app history first.

@@ -34,9 +34,17 @@ import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
+import org.json.JSONArray;
+
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
 
@@ -46,10 +54,16 @@ public class MainActivity extends Activity {
     // assets folder root. So the page URL must include the "www/" part.
     private static final String START_URL = "https://" + APP_ORIGIN + "/assets/www/index.html";
     private static final int REQUEST_FILE_CHOOSER = 1001;
+    private static final int REQUEST_SAVE_DOCUMENT = 1002;
+    private static final int REQUEST_SETTINGS = 1003;
+    private static final String ANDROID_PREFS = "forkbench_android";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private WebViewAssetLoader assetLoader;
+    private McpServer mcpServer;
+    private byte[] pendingSaveBytes;
+    private String pendingSaveName;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -102,6 +116,7 @@ public class MainActivity extends Activity {
 
         assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/plugins/", path -> servePlugin(path))
                 .build();
 
         webView.addJavascriptInterface(new DownloadBridge(), "ForkbenchAndroid");
@@ -128,6 +143,13 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 view.evaluateJavascript(DOWNLOAD_SHIM, null);
                 super.onPageStarted(view, url, favicon);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.evaluateJavascript(ANDROID_BUTTON_SHIM, null);
+                loadEnabledPlugins(view);
             }
         });
 
@@ -208,11 +230,23 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
         }
 
+        boolean mcpEnabled = getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).getBoolean("mcp_enabled", true);
+        if (mcpEnabled) {
+            mcpServer = new McpServer(this::runJsSync);
+            mcpServer.start();
+        }
+
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(START_URL);
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mcpServer != null) mcpServer.stop();
+        super.onDestroy();
     }
 
     @Override
@@ -224,6 +258,32 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQUEST_SAVE_DOCUMENT) {
+            byte[] bytes = pendingSaveBytes;
+            String name = pendingSaveName;
+            pendingSaveBytes = null;
+            pendingSaveName = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && bytes != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "w")) {
+                    if (out == null) throw new IOException("Cannot open output stream");
+                    out.write(bytes);
+                    Toast.makeText(this, "Saved " + name, Toast.LENGTH_LONG).show();
+                } catch (Exception e) {
+                    Log.e(TAG, "Save failed", e);
+                    Toast.makeText(this, "Could not save file", Toast.LENGTH_LONG).show();
+                }
+            } else {
+                Toast.makeText(this, "Save cancelled", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+
+        if (requestCode == REQUEST_SETTINGS) {
+            if (resultCode == RESULT_OK && webView != null) webView.reload();
+            return;
+        }
+
         if (requestCode != REQUEST_FILE_CHOOSER || filePathCallback == null) return;
 
         Uri[] results = null;
@@ -271,41 +331,135 @@ public class MainActivity extends Activity {
                 String safeName = (name == null || name.trim().isEmpty()) ? "file" : name.replaceAll("[\\\\/:*?\"<>|]", "_");
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
                 String mime = (mimeType == null || mimeType.isEmpty()) ? "application/octet-stream" : mimeType;
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues values = new ContentValues();
-                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
-                    values.put(MediaStore.Downloads.MIME_TYPE, mime);
-                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Forkbench");
-                    values.put(MediaStore.Downloads.IS_PENDING, 1);
-                    Uri item = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                    if (item == null) throw new IllegalStateException("Cannot create download entry");
-                    try (OutputStream out = getContentResolver().openOutputStream(item)) {
-                        if (out == null) throw new IllegalStateException("Cannot open output stream");
-                        out.write(bytes);
-                    }
-                    values.clear();
-                    values.put(MediaStore.Downloads.IS_PENDING, 0);
-                    getContentResolver().update(item, values, null, null);
-                } else {
-                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Forkbench");
-                    if (!dir.exists() && !dir.mkdirs()) {
-                        throw new IllegalStateException("Cannot create folder " + dir);
-                    }
-                    File file = new File(dir, safeName);
-                    try (FileOutputStream out = new FileOutputStream(file)) {
-                        out.write(bytes);
-                    }
-                }
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                        "Saved to Downloads/Forkbench/" + safeName, Toast.LENGTH_LONG).show());
+                // Show the Android save screen so the user can pick any folder.
+                runOnUiThread(() -> startSaveDocument(safeName, mime, bytes));
             } catch (Exception e) {
                 Log.e(TAG, "saveBase64 failed", e);
                 runOnUiThread(() -> Toast.makeText(MainActivity.this,
                         "Could not save file", Toast.LENGTH_LONG).show());
             }
         }
+
+        @JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(MainActivity.this, SettingsActivity.class);
+                intent.putExtra("mcp_running", mcpServer != null && mcpServer.isRunning());
+                intent.putExtra("mcp_port", mcpServer != null ? mcpServer.getPort() : -1);
+                startActivityForResult(intent, REQUEST_SETTINGS);
+            });
+        }
     }
+
+    /** Serves /plugins/<name>.js from the app's private plugins folder. */
+    private android.webkit.WebResourceResponse servePlugin(String path) {
+        String prefix = "/plugins/";
+        if (path == null || !path.startsWith(prefix)) return null;
+        String name = path.substring(prefix.length());
+        if (name.isEmpty() || name.contains("/") || name.contains("..") || !name.endsWith(".js")) return null;
+        File file = new File(PluginStore.dir(this), name);
+        if (!file.isFile()) return null;
+        try {
+            HashMap<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-store");
+            return new android.webkit.WebResourceResponse("application/javascript", "utf-8", 200, "OK",
+                    headers, new FileInputStream(file));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Runs a script in the page and waits for the string result. Call it from a background thread. */
+    private String runJsSync(String js) {
+        if (webView == null) return null;
+        CountDownLatch latch = new CountDownLatch(1);
+        String[] result = new String[1];
+        webView.post(() -> {
+            try {
+                webView.evaluateJavascript(js, value -> {
+                    result[0] = decodeJsString(value);
+                    latch.countDown();
+                });
+            } catch (Exception e) {
+                latch.countDown();
+            }
+        });
+        try {
+            if (!latch.await(15, TimeUnit.SECONDS)) return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return result[0];
+    }
+
+    private static String decodeJsString(String value) {
+        if (value == null || value.equals("null")) return null;
+        try {
+            JSONArray array = new JSONArray("[" + value + "]");
+            return array.isNull(0) ? null : array.getString(0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void startSaveDocument(String name, String mime, byte[] bytes) {
+        if (pendingSaveBytes != null) {
+            Toast.makeText(this, "Finish the current save first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingSaveBytes = bytes;
+        pendingSaveName = name;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mime);
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_DOCUMENT);
+        } catch (Exception e) {
+            pendingSaveBytes = null;
+            pendingSaveName = null;
+            Log.e(TAG, "No document picker", e);
+            Toast.makeText(this, "No file picker found", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Loads the enabled plugins from the app's plugins folder into the page. */
+    private void loadEnabledPlugins(WebView view) {
+        List<String> names = PluginStore.enabled(this);
+        if (names.isEmpty()) return;
+        view.evaluateJavascript(buildPluginLoaderJs(names), null);
+    }
+
+    static String buildPluginLoaderJs(List<String> names) {
+        StringBuilder js = new StringBuilder();
+        js.append("(function(){var names=").append(new JSONArray(names).toString()).append(";");
+        js.append("if(!window.__fbPluginsQueued) window.__fbPluginsQueued={};");
+        js.append("function ready(){return window.Blockbench && window.Plugin && window.Plugins && Plugins.registered;}");
+        js.append("names.forEach(function(name){ if(window.__fbPluginsQueued[name]) return; window.__fbPluginsQueued[name]=true;");
+        js.append("var id=name.replace(/\\.js$/i,'');");
+        js.append("(function wait(){ if(!ready()){ setTimeout(wait,300); return; }");
+        js.append("if(Plugins.registered[id]) return;");
+        js.append("var p=new Plugin(id,{title:id,author:'Local',version:'1.0.0'}); p.source='file'; p.installed=true; Plugins.registered[id]=p;");
+        js.append("fetch(location.origin+'/plugins/'+encodeURIComponent(name),{cache:'no-store'})");
+        js.append(".then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.text(); })");
+        js.append(".then(function(src){ try { var fn=new Function('requireNativeModule','require', src+'\\n//# sourceURL=PLUGINS/(Plugin):'+id+'.js'); fn(undefined, undefined); console.log('[Forkbench] Plugin loaded: '+id); } catch(e){ console.error('[Forkbench] Plugin failed: '+id, e); } })");
+        js.append(".catch(function(e){ console.error('[Forkbench] Plugin fetch failed: '+id, e); });");
+        js.append("})(); }); })();");
+        return js.toString();
+    }
+
+    /** Adds a small Android button to the page header. It opens the native settings screen. */
+    private static final String ANDROID_BUTTON_SHIM =
+            "(function(){" +
+            "function add(){ if(document.getElementById('android_settings_button')) return true; var header=document.querySelector('header'); if(!header) return false;" +
+            "var b=document.createElement('div'); b.id='android_settings_button'; b.className='tool'; b.title='Forkbench Android: plugins and MCP';" +
+            "b.innerHTML='<i class=\"material-icons icon\">android</i>';" +
+            "b.style.cssText='display:flex;align-items:center;justify-content:center;height:100%;padding:0 10px;cursor:pointer;flex:0 0 auto;';" +
+            "b.addEventListener('click', function(ev){ ev.preventDefault(); ev.stopPropagation(); try{ ForkbenchAndroid.openSettings(); }catch(e){ console.error(e); } });" +
+            "header.insertBefore(b, header.firstChild); return true; }" +
+            "if(add()) return; var tries=0; var t=setInterval(function(){ if(add() || ++tries>75) clearInterval(t); }, 200);" +
+            "})();";
 
     /**
      * Turns blob downloads (file-saver in the web app) into calls to the Android bridge.
