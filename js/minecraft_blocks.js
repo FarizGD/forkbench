@@ -153,7 +153,9 @@ export const MinecraftBlocks = {
 				const face_obj = cube.faces[face];
 				if (!face_obj) continue;
 				face_obj.texture = tex ? tex.uuid : null;
-				face_obj.uv = [data[1], data[2], data[3], data[4]];
+				const uv_scale_x = tex ? (tex.getUVWidth() / (tex.width || 16)) : 1;
+				const uv_scale_y = tex ? (tex.getUVHeight() / (tex.height || 16)) : 1;
+				face_obj.uv = [data[1] * uv_scale_x, data[2] * uv_scale_y, data[3] * uv_scale_x, data[4] * uv_scale_y];
 				if (data[5]) face_obj.rotation = data[5];
 			}
 			cube.addTo(group);
