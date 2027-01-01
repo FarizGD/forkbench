@@ -230,6 +230,19 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != 0) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3);
+        }
+
+        // Keep the app alive in the background with an ongoing notification.
+        Intent serviceIntent = new Intent(this, ForegroundService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent);
+        } else {
+            startService(serviceIntent);
+        }
+
         boolean mcpEnabled = getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).getBoolean("mcp_enabled", true);
         boolean mcpLan = getSharedPreferences(ANDROID_PREFS, MODE_PRIVATE).getBoolean("mcp_lan", false);
         if (mcpEnabled) {
